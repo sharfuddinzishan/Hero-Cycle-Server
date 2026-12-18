@@ -207,6 +207,9 @@ const herocycle = () => {
             }
             else
                 result = await cyclesCollection.find({}).toArray();
+            // Cache for fast load
+            res.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+            res.set('Netlify-CDN-Cache-Control', 'public, durable, s-maxage=300, stale-while-revalidate=600');
             res.send(result);
         })
 
@@ -219,6 +222,9 @@ const herocycle = () => {
             else {
                 const query = { _id: new ObjectId(getCycleID) }
                 const cycle = await cyclesCollection.findOne(query);
+                // Cache for fast load
+                res.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+                res.set('Netlify-CDN-Cache-Control', 'public, durable, s-maxage=300, stale-while-revalidate=600');
                 res.send(cycle);
             }
         })
@@ -396,6 +402,9 @@ const herocycle = () => {
         // Get All Reviews
         router.get('/reviews', async (req, res) => {
             const order = await reviewsCollection.find({}).toArray();
+            // Cache for fast load
+            res.set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+            res.set('Netlify-CDN-Cache-Control', 'public, durable, s-maxage=300, stale-while-revalidate=600');
             res.send(order);
         })
         // Get Reviews of a user
