@@ -37,8 +37,8 @@ async function verifyToken(req, res, next) {
             const decodeUser = await getAuth().verifyIdToken(idToken);
             req.decodedUserMail = decodeUser.email;
         }
-        catch {
-
+        catch (error) {
+            console.log('Token verify failed', error.message);
         }
     }
     next();
