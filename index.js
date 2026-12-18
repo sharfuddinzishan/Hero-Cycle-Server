@@ -259,36 +259,49 @@ const herocycle = () => {
         })
 
         // Get All Orders By Email
-        router.get('/user/orders', async (req, res) => {
+        router.get('/user/orders', verifyToken, async (req, res) => {
             const email = req.query.email
-            let query = { email }
-            let result
-            console.log('Boolean ', email !== 'undefined', typeof email)
+            const getDecodeEmail = req.decodedUserMail;
+            if (!getDecodeEmail) {
+                return res.send({ status: 401 })
+            }
+            const findUser = { email: getDecodeEmail }
+            const getUser = await usersCollection.findOne(findUser);
             if (email) {
-                const user = await usersCollection.findOne(query);
-                if (user?.role) {
-                    result = await ordersCollection.find(query).toArray();
+                if (email === getDecodeEmail || getUser?.role === 'admin') {
+                    const result = await ordersCollection.find({ email }).toArray();
                     res.send(result)
                 }
                 else {
                     res.send({ status: 401 })
                 }
             }
+            else if (getUser?.role === 'admin') {
+                const result = await ordersCollection.find({}).toArray();
+                res.send(result)
+            }
             else {
-                result = await ordersCollection.find({}).toArray();
-                if (result.length)
-                    res.send(result)
-                else
-                    res.send({ status: 401 })
+                res.send({ status: 401 })
             }
         })
 
         // Get Single Order by OrderID
-        router.get('/orders/:orderID', async (req, res) => {
+        router.get('/orders/:orderID', verifyToken, async (req, res) => {
             const getOrderID = req.params.orderID
+            const getDecodeEmail = req.decodedUserMail;
+            if (!getDecodeEmail) {
+                return res.send({ status: 401 })
+            }
             const query = { _id: new ObjectId(getOrderID) }
             const order = await ordersCollection.findOne(query);
-            res.send(order);
+            const findUser = { email: getDecodeEmail }
+            const getUser = await usersCollection.findOne(findUser);
+            if (order?.email === getDecodeEmail || getUser?.role === 'admin') {
+                res.send(order);
+            }
+            else {
+                res.send({ status: 401 })
+            }
         })
 
         // // Update Single Order 
