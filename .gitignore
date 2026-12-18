@@ -8,4 +8,7 @@
 hero-doctors-firebase-adminsdk.json
 
 
-.vercel
+
+.env.*
+!.env.example
+.netlify

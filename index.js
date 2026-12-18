@@ -1,27 +1,35 @@
-const { MongoClient } = require('mongodb');
-const ObjectId = require('mongodb').ObjectId;
+const { MongoClient, ObjectId } = require('mongodb');
 require('dotenv').config();
 const express = require('express');
 const app = express();
+const router = express.Router();
 const cors = require('cors');
 var admin = require("firebase-admin");
-const stripe =require('stripe')(process.env.STRIPE_SECRET_KEY)
+const stripe = process.env.STRIPE_SECRET_KEY ? require('stripe')(process.env.STRIPE_SECRET_KEY) : null;
 // Middleware
 app.use(express.json());
 app.use(cors());
 
 const PORT = process.env.PORT || 4000;
-const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.x4ckn.mongodb.net/myFirstDatabase?retryWrites=true&w=majority`;
-const client = new MongoClient(uri, { useNewUrlParser: true, useUnifiedTopology: true });
 
 // Firebase Admin Service Account
-var serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount)
-});
+let firebaseAdmin = null;
+if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+    try {
+        var serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+        firebaseAdmin = admin.initializeApp({
+            credential: admin.credential.cert(serviceAccount)
+        });
+    } catch (error) {
+        console.log('Firebase service account is not correct');
+    }
+}
 
 // Middleware Verify Token
 async function verifyToken(req, res, next) {
+    if (!firebaseAdmin) {
+        return res.status(503).send({ message: 'Firebase is not set up yet.' });
+    }
     if (req.headers?.authorization?.startsWith('Bearer ')) {
         const idToken = req.headers.authorization.split('Bearer ')[1];
         try {
@@ -35,29 +43,59 @@ async function verifyToken(req, res, next) {
     next();
 }
 
-const herocycle = async () => {
-    try {
-        await client.connect();
-        const usersCollection = client.db('herocycle').collection('users');
-        const cyclesCollection = client.db('herocycle').collection('cycles');
-        const ordersCollection = client.db('herocycle').collection('orders');
-        const reviewsCollection = client.db('herocycle').collection('reviews');
+// MongoDB connection. One connection is reused for all request.
+let usersCollection;
+let cyclesCollection;
+let ordersCollection;
+let reviewsCollection;
+let dbPromise;
+const connectDB = () => {
+    if (!dbPromise) {
+        dbPromise = (async () => {
+            const client = new MongoClient(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+            await client.connect();
+            usersCollection = client.db('herocycle').collection('users');
+            cyclesCollection = client.db('herocycle').collection('cycles');
+            ordersCollection = client.db('herocycle').collection('orders');
+            reviewsCollection = client.db('herocycle').collection('reviews');
+        })().catch(error => {
+            dbPromise = null;
+            throw error;
+        });
+    }
+    return dbPromise;
+}
 
+router.use(async (req, res, next) => {
+    if (req.path === '/' || req.path === '/create-payment-intent') return next();
+    if (!process.env.MONGODB_URI) {
+        return res.status(503).send({ message: 'Database is not set up yet.' });
+    }
+    try {
+        await connectDB();
+        next();
+    } catch (error) {
+        res.status(503).send({ message: 'Database connection failed.' });
+    }
+});
+
+
+const herocycle = () => {
         // Check Server is Ok or Not
-        app.get('/', (req, res) => {
+        router.get('/', (req, res) => {
             res.send('Welcome Hero Cycle App');
         })
 
         /********************************* USERS***************************************** */
         // Add New User
-        app.post('/users', async (req, res) => {
+        router.post('/users', async (req, res) => {
             const userInfo = req.body
             const result = await usersCollection.insertOne(userInfo);
             res.send(result);
         })
 
         // Check user is exist or not
-        app.get('/user', async (req, res) => {
+        router.get('/user', async (req, res) => {
             const email = req.query.email
             const query = { email }
             const user = await usersCollection.findOne(query);
@@ -65,7 +103,7 @@ const herocycle = async () => {
         })
 
         // Check user is admin or not
-        app.get('/user/admin', async (req, res) => {
+        router.get('/user/admin', async (req, res) => {
             const email = req.query.email
             let isAdmin = false
             const query = { email }
@@ -76,7 +114,7 @@ const herocycle = async () => {
         })
 
         //Make Admin
-        app.put('/user/admin', verifyToken, async (req, res) => {
+        router.put('/user/admin', verifyToken, async (req, res) => {
             const user = req.body
             const getDecodeEmail = req.decodedUserMail;
             if (getDecodeEmail) {
@@ -104,7 +142,7 @@ const herocycle = async () => {
 
         /***************************** Cycles************************** */
         // Post New Cycle 
-        app.post('/cycle', verifyToken, async (req, res) => {
+        router.post('/cycle', verifyToken, async (req, res) => {
             const getSingleCycle = req.body
             const getDecodeEmail = req.decodedUserMail;
             if (getDecodeEmail) {
@@ -124,14 +162,14 @@ const herocycle = async () => {
         })
 
         // Update Cycle 
-        app.put('/cycle', verifyToken, async (req, res) => {
+        router.put('/cycle', verifyToken, async (req, res) => {
             const getSingleCycle = req.body
             const getDecodeEmail = req.decodedUserMail;
             if (getDecodeEmail) {
                 const findUser = { email: getDecodeEmail }
                 const getUser = await usersCollection.findOne(findUser);
                 if (getUser?.role === 'admin') {
-                    const filter = { _id: ObjectId(getSingleCycle._id) }
+                    const filter = { _id: new ObjectId(getSingleCycle._id) }
                     const updateDoc = {
                         $set: {
                             model: getSingleCycle.model,
@@ -161,7 +199,7 @@ const herocycle = async () => {
 
         // Get All Cycles 
         // Limit retrived if Bycycles Component call from homepage
-        app.get('/cycles', async (req, res) => {
+        router.get('/cycles', async (req, res) => {
             const queryLimit = Number(req.query.limit);
             let result;
             if (queryLimit) {
@@ -173,35 +211,35 @@ const herocycle = async () => {
         })
 
         // Get Single Cycle by CycleID
-        app.get('/cycles/:cycleID', async (req, res) => {
+        router.get('/cycles/:cycleID', async (req, res) => {
             const getCycleID = req.params.cycleID
             if (getCycleID === 'undefined') {
                 res.send({ status: 401 })
             }
             else {
-                const query = { _id: ObjectId(getCycleID) }
+                const query = { _id: new ObjectId(getCycleID) }
                 const cycle = await cyclesCollection.findOne(query);
                 res.send(cycle);
             }
         })
 
         // Delete Single Cycle 
-        app.delete('/cycles/:cycleID', async (req, res) => {
+        router.delete('/cycles/:cycleID', async (req, res) => {
             const getCycleID = req.params.cycleID
-            const filter = { _id: ObjectId(getCycleID) }
+            const filter = { _id: new ObjectId(getCycleID) }
             const result = await cyclesCollection.deleteOne(filter)
             res.send(result)
         })
         /*********************************** Order *************************************** */
         // Add New Order 
-        app.post('/order', verifyToken, async (req, res) => {
+        router.post('/order', verifyToken, async (req, res) => {
             const getOrder = req.body
             console.log('hello ', req.body)
             const getDecodeEmail = req.decodedUserMail;
             if (getDecodeEmail) {
                 const findUser = { email: getDecodeEmail }
                 const getUser = await usersCollection.findOne(findUser);
-                if (getUser.role) {
+                if (getUser?.role) {
                     const result = await ordersCollection.insertOne(getOrder);
                     res.send(result);
                 }
@@ -215,7 +253,7 @@ const herocycle = async () => {
         })
 
         // Get All Orders By Email
-        app.get('/user/orders', async (req, res) => {
+        router.get('/user/orders', async (req, res) => {
             const email = req.query.email
             let query = { email }
             let result
@@ -240,19 +278,19 @@ const herocycle = async () => {
         })
 
         // Get Single Order by OrderID
-        app.get('/orders/:orderID', async (req, res) => {
+        router.get('/orders/:orderID', async (req, res) => {
             const getOrderID = req.params.orderID
-            const query = { _id: ObjectId(getOrderID) }
+            const query = { _id: new ObjectId(getOrderID) }
             const order = await ordersCollection.findOne(query);
             res.send(order);
         })
 
         // // Update Single Order 
-        // app.put('/order', verifyToken, async (req, res) => {
+        // router.put('/order', verifyToken, async (req, res) => {
         //     const getSingleOrder = req.body
         //     const getDecodeEmail = req?.decodedUserMail;
         //     console.log('Now Admin Update ', getDecodeEmail)
-        //     const filter = { _id: ObjectId(getSingleOrder._id) }
+        //     const filter = { _id: new ObjectId(getSingleOrder._id) }
         //     const updateDoc = {
         //         $set: {
         //             orderBy: getSingleOrder.orderBy,
@@ -270,16 +308,16 @@ const herocycle = async () => {
         // })
 
         // Update Single Order
-        app.put('/order', verifyToken, async (req, res) => {
+        router.put('/order', verifyToken, async (req, res) => {
             const getSingleOrder = req.body
             const getDecodeEmail = req.decodedUserMail;
             if (getDecodeEmail) {
                 const findUser = { email: getDecodeEmail }
                 const getUser = await usersCollection.findOne(findUser);
-                if (getUser.role) {
+                if (getUser?.role) {
                     console.log('inside', getDecodeEmail)
-                    const filter = { _id: ObjectId(getSingleOrder._id) }
-                    // const filter = { _id: ObjectId(getSingleOrder._id), email: getDecodeEmail }
+                    const filter = { _id: new ObjectId(getSingleOrder._id) }
+                    // const filter = { _id: new ObjectId(getSingleOrder._id), email: getDecodeEmail }
                     console.log(filter)
                     const updateDoc = {
                         $set: {
@@ -306,13 +344,13 @@ const herocycle = async () => {
         })
 
         // Cancel Single Order 
-        app.put('/order/:orderID', verifyToken, async (req, res) => {
+        router.put('/order/:orderID', verifyToken, async (req, res) => {
             const getOrderID = req.params.orderID
             const orderStatus = req.query.action
             console.log(getOrderID, orderStatus)
             const getDecodeEmail = req.decodedUserMail;
             console.log('getDecodeEmail', getDecodeEmail)
-            const filter = { _id: ObjectId(getOrderID) }
+            const filter = { _id: new ObjectId(getOrderID) }
             const updateDoc = {
                 $set: {
                     orderStatus
@@ -324,10 +362,10 @@ const herocycle = async () => {
         })
 
         // Delete Single Order 
-        app.delete('/order/:orderID', verifyToken, async (req, res) => {
+        router.delete('/order/:orderID', verifyToken, async (req, res) => {
             const getOrderID = req.params.orderID
             const getDecodeEmail = req.decodedUserMail;
-            const filter = { _id: ObjectId(getOrderID) }
+            const filter = { _id: new ObjectId(getOrderID) }
             const result = await ordersCollection.deleteOne(filter)
             console.log(result)
             res.send(result)
@@ -335,14 +373,14 @@ const herocycle = async () => {
 
         /*********************************Review***************************************** */
         // Add Review
-        app.post('/reviews', verifyToken, async (req, res) => {
+        router.post('/reviews', verifyToken, async (req, res) => {
             console.log('Review body', req.body)
             const getDecodeEmail = req.decodedUserMail;
             const reviewBody = req.body
             if (getDecodeEmail) {
                 const findUser = { email: getDecodeEmail }
                 const getUser = await usersCollection.findOne(findUser);
-                if (getUser.role === 'user') {
+                if (getUser?.role === 'user') {
                     const result = await reviewsCollection.insertOne(reviewBody);
                     res.send(result);
                 }
@@ -356,12 +394,12 @@ const herocycle = async () => {
         })
 
         // Get All Reviews
-        app.get('/reviews', async (req, res) => {
+        router.get('/reviews', async (req, res) => {
             const order = await reviewsCollection.find({}).toArray();
             res.send(order);
         })
         // Get Reviews of a user
-          app.get('/user/reviews', async (req, res) => {
+          router.get('/user/reviews', async (req, res) => {
             const email = req.query.email
             let query = { email }
             let result
@@ -386,16 +424,16 @@ const herocycle = async () => {
         })
 
         // Delete Review
-        app.delete('/reviews/:reviewID', verifyToken, async (req, res) => {
+        router.delete('/reviews/:reviewID', verifyToken, async (req, res) => {
             const getDecodeEmail = req.decodedUserMail;
             const reviewID = req.params.reviewID
             console.log(getDecodeEmail, reviewID)
             if (getDecodeEmail) {
                 console.log('inside review')
-                const filter = { _id: ObjectId(reviewID) }
+                const filter = { _id: new ObjectId(reviewID) }
                 const findUser = { email: getDecodeEmail }
                 const getUser = await usersCollection.findOne(findUser);
-                if (getUser.role === 'user') {
+                if (getUser?.role === 'user') {
                     console.log('Start review action')
                     const result = await reviewsCollection.deleteOne(filter)
                     res.send(result)
@@ -409,17 +447,17 @@ const herocycle = async () => {
             }
         })
 
-    /*******************************Payment***************************************** */
+            /*******************************Payment***************************************** */
         // Add Payment
-        app.put('/payment/order', async (req, res) => {
+        router.put('/payment/order', async (req, res) => {
             const payment=req.body;
             console.log('Payment Body', payment)
             const id =payment.transationDetails.getOrderId;
             console.log("payment id ",id)
-            
+    
             const transactionID =payment.transationDetails.transactionID;
             console.log("transa id ",transactionID)
-            const filter ={_id:ObjectId(id)};
+            const filter ={_id:new ObjectId(id)};
             const updatedDoc={
                 $set:{
                     paid:true,
@@ -431,10 +469,13 @@ const herocycle = async () => {
                     res.send(result)
         })
         // Payment Calculate
-            app.post('/create-payment-intent',async (req, res) => {
+            router.post('/create-payment-intent',async (req, res) => {
+            if (!stripe) {
+                return res.status(503).send({ message: 'Payment is not set up yet.' });
+            }
             console.log('Body ',req.body)
             const booking = req.body;
-            
+    
             const price = booking.price;
             console.log("price now",typeof price)
             const amount = price ;
@@ -452,12 +493,23 @@ const herocycle = async () => {
                 clientSecret: paymentIntent.client_secret,
             });
         });
+}
+herocycle();
 
-    }
+app.use('/.netlify/functions/api', router);
+app.use('/api', router);
+app.use('/', router);
 
-    finally {
+app.use((error, req, res, next) => {
+    if (error.message?.includes('ObjectId') || error.message?.includes('BSON')) {
+        return res.send({ status: 401 });
     }
+    console.log(error.message);
+    res.status(500).send({ message: 'Something went wrong.' });
+});
+
+if (require.main === module) {
+    app.listen(PORT, () => console.log('Connect Hero Cycle'));
 }
 
-herocycle().catch(() => console.dir());
-app.listen(PORT, () => console.log('Connect Hero Cycle'));
+module.exports = app;
