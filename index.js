@@ -18,7 +18,7 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT) {
     try {
         var serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
         firebaseAdmin = admin.initializeApp({
-            credential: admin.cert(serviceAccount)
+            credential: admin.credential.cert(serviceAccount)
         });
     } catch (error) {
         console.log('Firebase service account is not correct');
@@ -33,8 +33,7 @@ async function verifyToken(req, res, next) {
     if (req.headers?.authorization?.startsWith('Bearer ')) {
         const idToken = req.headers.authorization.split('Bearer ')[1];
         try {
-            const { getAuth } = await import('firebase-admin/auth');
-            const decodeUser = await getAuth().verifyIdToken(idToken);
+            const decodeUser = await admin.auth().verifyIdToken(idToken);
             req.decodedUserMail = decodeUser.email;
         }
         catch (error) {
