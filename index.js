@@ -5,7 +5,6 @@ const app = express();
 const router = express.Router();
 const cors = require('cors');
 var admin = require("firebase-admin");
-const { getAuth } = require('firebase-admin/auth');
 const stripe = process.env.STRIPE_SECRET_KEY ? require('stripe')(process.env.STRIPE_SECRET_KEY) : null;
 // Middleware
 app.use(express.json());
@@ -34,6 +33,7 @@ async function verifyToken(req, res, next) {
     if (req.headers?.authorization?.startsWith('Bearer ')) {
         const idToken = req.headers.authorization.split('Bearer ')[1];
         try {
+            const { getAuth } = await import('firebase-admin/auth');
             const decodeUser = await getAuth().verifyIdToken(idToken);
             req.decodedUserMail = decodeUser.email;
         }
